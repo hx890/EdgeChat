@@ -1,0 +1,2093 @@
+openapi: 3.1.0
+info:
+  title: Edgechat API
+  description: |
+    在线聊天系统 API 契约，100% 匹配现有 Cloudflare Workers 实现。
+
+    ## 认证方式
+    - 大部分接口需要 `Authorization: Bearer <token>` 头
+    - WebSocket 接口通过 `?token=<token>` query 参数传递
+    - 公开接口无需认证
+
+    ## 错误响应
+    所有错误响应格式统一为 `{ "error": "错误信息" }`
+
+    ## 软删除
+    用户、频道、消息均使用软删除（deleted_at 字段）
+  version: 1.0.0
+  contact:
+    name: Edgechat
+
+servers:
+  - url: http://localhost:8080
+    description: Java 本地开发
+  - url: https://edgechat.example.com
+    description: 生产环境
+
+tags:
+  - name: Public
+    description: 公开接口（无需认证）
+  - name: Auth
+    description: 认证接口
+  - name: User
+    description: 用户接口
+  - name: Channel
+    description: 频道接口
+  - name: DM
+    description: 私信接口
+  - name: Message
+    description: 消息接口
+  - name: File
+    description: 文件接口
+  - name: WebSocket
+    description: WebSocket 实时通信
+  - name: Admin
+    description: 管理员接口
+
+security: []
+
+paths:
+  /api/health:
+    get:
+      operationId: getHealth
+      tags: [Public]
+      summary: 健康检查
+      responses:
+        "200":
+          description: 服务正常
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OkResponse"
+              example:
+                ok: true
+
+  /api/site:
+    get:
+      operationId: getSite
+      tags: [Public]
+      summary: 获取站点设置
+      responses:
+        "200":
+          description: 站点设置
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [site]
+                properties:
+                  site:
+                    $ref: "#/components/schemas/SiteSettings"
+              example:
+                site:
+                  siteName: Edgechat
+                  siteIconUrl: ""
+
+  /api/register-links/{token}:
+    get:
+      operationId: getRegisterLink
+      tags: [Public]
+      summary: 获取注册邀请链接信息
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 邀请链接信息
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [site, invite]
+                properties:
+                  site:
+                    $ref: "#/components/schemas/SiteSettings"
+                  invite:
+                    type: object
+                    required: [note, createdAt]
+                    properties:
+                      note:
+                        type: string
+                      createdAt:
+                        type: string
+                        format: date-time
+              example:
+                site:
+                  siteName: Edgechat
+                  siteIconUrl: ""
+                invite:
+                  note: "测试邀请"
+                  createdAt: "2026-04-09T00:00:00"
+        "404":
+          description: 邀请链接不存在或已失效
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                not_found:
+                  value:
+                    error: "注册链接不存在"
+                expired:
+                  value:
+                    error: "注册链接已失效"
+
+  /api/register-links/{token}/register:
+    post:
+      operationId: registerWithInvite
+      tags: [Public]
+      summary: 通过邀请链接注册
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username:
+                  type: string
+                  minLength: 1
+                password:
+                  type: string
+                  minLength: 1
+                displayName:
+                  type: string
+                  description: 默认使用 username
+            example:
+              username: newuser
+              password: password123
+              displayName: 新用户
+      responses:
+        "200":
+          description: 注册成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OkResponse"
+              example:
+                ok: true
+        "400":
+          description: 参数错误
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                empty_fields:
+                  value:
+                    error: "用户名和密码不能为空"
+                invite_expired:
+                  value:
+                    error: "注册链接已失效"
+                username_exists:
+                  value:
+                    error: "用户名已存在或注册链接已被使用"
+
+  /api/auth/login:
+    post:
+      operationId: login
+      tags: [Auth]
+      summary: 用户登录
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username:
+                  type: string
+                password:
+                  type: string
+            example:
+              username: admin
+              password: password123
+      responses:
+        "200":
+          description: 登录成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, session]
+                properties:
+                  token:
+                    type: string
+                    description: base64url 编码的 32 字节随机 token
+                  session:
+                    $ref: "#/components/schemas/Session"
+              example:
+                token: "dGhpcyBpcyBhIHRlc3QgdG9rZW4"
+                session:
+                  token: "dGhpcyBpcyBhIHRlc3QgdG9rZW4"
+                  userId: 1
+                  username: admin
+                  displayName: 管理员
+                  avatarUrl: "/files/avatar-key"
+                  isAdmin: true
+                  sessionVersion: 0
+        "400":
+          description: 参数错误
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error: "请输入用户名和密码"
+        "401":
+          description: 账号或密码错误
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error: "账号或密码错误"
+
+  /api/auth/session:
+    get:
+      operationId: getSession
+      tags: [Auth]
+      summary: 获取当前会话信息
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: 当前会话
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [session]
+                properties:
+                  session:
+                    $ref: "#/components/schemas/Session"
+        "401":
+          description: 未登录或会话失效
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                not_logged_in:
+                  value:
+                    error: "请先登录"
+                account_disabled:
+                  value:
+                    error: "账号已不可用"
+                session_expired:
+                  value:
+                    error: "登录已过期，请重新登录"
+
+  /api/auth/logout:
+    post:
+      operationId: logout
+      tags: [Auth]
+      summary: 用户登出
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: 登出成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OkResponse"
+              example:
+                ok: true
+        "401":
+          description: 未登录
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/auth/change-password:
+    post:
+      operationId: changePassword
+      tags: [Auth]
+      summary: 修改密码
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currentPassword, newPassword]
+              properties:
+                currentPassword:
+                  type: string
+                newPassword:
+                  type: string
+            example:
+              currentPassword: oldpassword
+              newPassword: newpassword
+      responses:
+        "200":
+          description: 修改成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OkResponse"
+              example:
+                ok: true
+        "400":
+          description: 参数错误或当前密码不正确
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                empty_fields:
+                  value:
+                    error: "请填写完整密码"
+                wrong_password:
+                  value:
+                    error: "当前密码不正确"
+        "404":
+          description: 用户不存在
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error: "用户不存在"
+
+  /api/me/profile:
+    patch:
+      operationId: updateProfile
+      tags: [User]
+      summary: 更新当前用户资料
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                displayName:
+                  type: string
+                  description: 新的显示名称
+                avatarKey:
+                  type: string
+                  nullable: true
+                  description: 新的头像 key，传 null 移除头像
+            example:
+              displayName: 新名称
+              avatarKey: "1/1712736000000-uuid.jpg"
+      responses:
+        "200":
+          description: 更新成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [session]
+                properties:
+                  session:
+                    $ref: "#/components/schemas/Session"
+        "400":
+          description: 显示名称不能为空
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error: "显示名称不能为空"
+
+  /api/users:
+    get:
+      operationId: getUsers
+      tags: [User]
+      summary: 获取活跃用户列表（排除自身）
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: 用户列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [users]
+                properties:
+                  users:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/UserBrief"
+              example:
+                users:
+                  - id: 2
+                    username: user1
+                    displayName: 用户1
+                    avatarUrl: ""
+
+  /api/bootstrap:
+    get:
+      operationId: getBootstrap
+      tags: [User]
+      summary: 初始化加载（用户 + 频道 + DM）
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: 初始化数据
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [users, channels, dms]
+                properties:
+                  users:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/UserBrief"
+                  channels:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ChannelItem"
+                  dms:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/DmItem"
+
+  /api/channels:
+    get:
+      operationId: getChannels
+      tags: [Channel]
+      summary: 获取频道列表
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: 频道列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [channels, publicChannels, privateChannels]
+                properties:
+                  channels:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ChannelItem"
+                  publicChannels:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ChannelItem"
+                  privateChannels:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ChannelItem"
+    post:
+      operationId: createChannel
+      tags: [Channel]
+      summary: 创建频道
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                description:
+                  type: string
+                  default: ""
+                kind:
+                  type: string
+                  enum: [public, private]
+                  default: public
+                memberUserIds:
+                  type: array
+                  items:
+                    type: integer
+                    format: int64
+                  description: 邀请加入的用户 ID 列表
+                userIds:
+                  type: array
+                  items:
+                    type: integer
+                    format: int64
+                  description: memberUserIds 的别名，两者取其一
+            example:
+              name: 新频道
+              description: 频道描述
+              kind: public
+              memberUserIds: [2, 3]
+      responses:
+        "200":
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [channel]
+                properties:
+                  channel:
+                    $ref: "#/components/schemas/ChannelItem"
+        "400":
+          description: 参数错误
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                empty_name:
+                  value:
+                    error: "群组名称不能为空"
+                invalid_kind:
+                  value:
+                    error: "群组类型无效"
+                name_exists:
+                  value:
+                    error: "群组名称已存在"
+
+  /api/channels/{channelId}/join:
+    post:
+      operationId: joinChannel
+      tags: [Channel]
+      summary: 加入公开频道
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ChannelId"
+      responses:
+        "200":
+          description: 加入成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OkResponse"
+              example:
+                ok: true
+        "404":
+          description: 频道不存在
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                not_found:
+                  value:
+                    error: "群组不存在"
+                not_public:
+                  value:
+                    error: "公开群组不存在"
+
+  /api/channels/{channelId}/members:
+    get:
+      operationId: getChannelMembers
+      tags: [Channel]
+      summary: 获取频道成员列表
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ChannelId"
+      responses:
+        "200":
+          description: 频道成员
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [room, members]
+                properties:
+                  room:
+                    $ref: "#/components/schemas/RoomInfo"
+                  members:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ChannelMember"
+        "403":
+          description: 无权查看
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error: "无权查看群组成员"
+        "404":
+          description: 频道不存在
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error: "群组不存在"
+
+  /api/channels/{channelId}/invite:
+    post:
+      operationId: inviteChannelMembers
+      tags: [Channel]
+      summary: 邀请用户加入频道
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ChannelId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                memberUserIds:
+                  type: array
+                  items:
+                    type: integer
+                    format: int64
+                userIds:
+                  type: array
+                  items:
+                    type: integer
+                    format: int64
+            example:
+              userIds: [2, 3]
+      responses:
+        "200":
+          description: 邀请成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, members]
+                properties:
+                  ok:
+                    type: boolean
+                  members:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ChannelMember"
+        "400":
+          description: 没有可邀请的用户
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error: "没有可邀请的用户"
+        "403":
+          description: 无权邀请
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error: "只有群主或管理员可以邀请成员"
+
+  /api/channels/{channelId}/members/{userId}:
+    delete:
+      operationId: removeChannelMember
+      tags: [Channel]
+      summary: 移除频道成员
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ChannelId"
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: 移除成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, members]
+                properties:
+                  ok:
+                    type: boolean
+                  members:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ChannelMember"
+        "403":
+          description: 无权移除
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                not_owner:
+                  value:
+                    error: "只有群主或管理员可以移除成员"
+                cannot_remove_owner:
+                  value:
+                    error: "不能移除群主，请直接删除群组"
+        "404":
+          description: 成员不存在
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error: "成员不存在"
+
+  /api/channels/{channelId}:
+    patch:
+      operationId: updateChannel
+      tags: [Channel]
+      summary: 更新频道信息
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ChannelId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                avatarKey:
+                  type: string
+                  nullable: true
+            example:
+              name: 新名称
+      responses:
+        "200":
+          description: 更新成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [channel]
+                properties:
+                  channel:
+                    type: object
+                    required: [id, name, avatarKey, avatarUrl]
+                    properties:
+                      id:
+                        type: integer
+                        format: int64
+                      name:
+                        type: string
+                      avatarKey:
+                        type: string
+                      avatarUrl:
+                        type: string
+        "400":
+          description: 名称不能为空或已存在
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                empty_name:
+                  value:
+                    error: "群组名称不能为空"
+                name_exists:
+                  value:
+                    error: "群组名称已存在"
+        "403":
+          description: 无权编辑
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error: "只有群主或管理员可以编辑群组"
+        "404":
+          description: 频道不存在
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error: "群组不存在"
+
+    delete:
+      operationId: deleteChannel
+      tags: [Channel]
+      summary: 删除频道（软删除）
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ChannelId"
+      responses:
+        "200":
+          description: 删除成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OkResponse"
+              example:
+                ok: true
+        "403":
+          description: 无权删除
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error: "只有群主或管理员可以删除群组"
+
+  /api/dm:
+    get:
+      operationId: listDms
+      tags: [DM]
+      summary: 获取 DM 列表
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: DM 列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [dms]
+                properties:
+                  dms:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/DmItem"
+
+  /api/dm/open:
+    post:
+      operationId: openDm
+      tags: [DM]
+      summary: 打开/创建 DM
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userId]
+              properties:
+                userId:
+                  type: integer
+                  format: int64
+                  description: 目标用户 ID
+            example:
+              userId: 2
+      responses:
+        "200":
+          description: DM 信息
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [dm]
+                properties:
+                  dm:
+                    $ref: "#/components/schemas/DmItem"
+        "400":
+          description: 无效用户
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error: "请选择有效用户"
+        "404":
+          description: 目标用户不存在
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error: "目标用户不存在"
+
+  /api/messages:
+    get:
+      operationId: getMessages
+      tags: [Message]
+      summary: 获取消息历史（分页）
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: kind
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [public, private, dm]
+        - name: roomId
+          in: query
+          required: true
+          schema:
+            type: integer
+            format: int64
+        - name: before
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int64
+          description: 消息 ID 游标，获取此 ID 之前的消息
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 30
+      responses:
+        "200":
+          description: 消息列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [room, messages]
+                properties:
+                  room:
+                    type: object
+                    required: [id, kind, name, description]
+                    properties:
+                      id:
+                        type: integer
+                        format: int64
+                      kind:
+                        type: string
+                      name:
+                        type: string
+                      description:
+                        type: string
+                  messages:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Message"
+        "400":
+          description: 参数无效
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error: "参数无效"
+        "403":
+          description: 无权访问
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error: "无权访问该会话"
+
+  /api/upload:
+    post:
+      operationId: uploadFile
+      tags: [File]
+      summary: 上传文件
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: 要上传的文件
+      responses:
+        "200":
+          description: 上传成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [file]
+                properties:
+                  file:
+                    $ref: "#/components/schemas/FileInfo"
+        "400":
+          description: 上传失败
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                no_file:
+                  value:
+                    error: "请选择文件"
+                too_large:
+                  value:
+                    error: "文件大小不能超过 20MB"
+                blocked_type:
+                  value:
+                    error: "该文件类型不允许上传"
+
+  /files/{key}:
+    get:
+      operationId: getFile
+      tags: [File]
+      summary: 获取文件（下载/预览）
+      security: []
+      parameters:
+        - name: key
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: ".+"
+          description: URL 编码的文件 key
+        - name: If-None-Match
+          in: header
+          required: false
+          schema:
+            type: string
+          description: ETag 条件请求
+      responses:
+        "200":
+          description: 文件内容
+          headers:
+            Content-Type:
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
+                example: "public, max-age=31536000, immutable"
+            ETag:
+              schema:
+                type: string
+            Last-Modified:
+              schema:
+                type: string
+            X-Content-Type-Options:
+              schema:
+                type: string
+                example: nosniff
+            Referrer-Policy:
+              schema:
+                type: string
+                example: no-referrer
+            Content-Security-Policy:
+              schema:
+                type: string
+                example: "sandbox; default-src 'none'; base-uri 'none'; form-action 'none'"
+            Content-Disposition:
+              schema:
+                type: string
+                description: inline (图片/视频/PDF) 或 attachment (其他)
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "304":
+          description: Not Modified (ETag 匹配)
+        "404":
+          description: 文件不存在
+
+  /api/ws/{kind}/{id}:
+    get:
+      operationId: websocketUpgrade
+      tags: [WebSocket]
+      summary: WebSocket 升级连接到聊天房间
+      description: |
+        WebSocket 升级接口，连接后可实时收发消息。
+
+        **升级规则：**
+        - 必须携带 `Upgrade: websocket` 头
+        - token 通过 query 参数 `?token=<token>` 传递
+        - kind 必须为 public/private/dm
+        - id 为频道 ID
+
+        **消息协议（客户端 → 服务端）：**
+        ```json
+        { "type": "send", "content": "Hello", "attachment": { "key": "...", "name": "...", "type": "...", "size": 0 } }
+        ```
+
+        **消息协议（服务端 → 客户端）：**
+        - ready: `{ "type": "ready", "room": { "id": 1, "kind": "public", "name": "general" } }`
+        - message: `{ "type": "message", "message": { ... } }`
+        - error: `{ "type": "error", "error": "Error message" }`
+      security: []
+      parameters:
+        - name: kind
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [public, private, dm]
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+        - name: token
+          in: query
+          required: true
+          schema:
+            type: string
+          description: 认证 token
+      responses:
+        "101":
+          description: WebSocket 升级成功
+        "401":
+          description: 认证失败
+        "403":
+          description: 无权访问该房间
+        "426":
+          description: 需要 WebSocket 升级
+
+  /api/admin/overview:
+    get:
+      operationId: getAdminOverview
+      tags: [Admin]
+      summary: 管理员总览面板
+      security:
+        - bearerAuth: []
+        - adminAuth: []
+      responses:
+        "200":
+          description: 管理员总览数据
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [site, users, channels, dms]
+                properties:
+                  site:
+                    $ref: "#/components/schemas/SiteSettings"
+                  users:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/AdminUserItem"
+                  channels:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/AdminChannelItem"
+                  dms:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/AdminDmItem"
+        "403":
+          description: 需要管理员权限
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error: "需要管理员权限"
+
+  /api/admin/site-settings:
+    get:
+      operationId: getAdminSiteSettings
+      tags: [Admin]
+      summary: 获取站点设置（管理员）
+      security:
+        - bearerAuth: []
+        - adminAuth: []
+      responses:
+        "200":
+          description: 站点设置
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [site]
+                properties:
+                  site:
+                    $ref: "#/components/schemas/SiteSettings"
+    patch:
+      operationId: updateAdminSiteSettings
+      tags: [Admin]
+      summary: 更新站点设置
+      security:
+        - bearerAuth: []
+        - adminAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [siteName]
+              properties:
+                siteName:
+                  type: string
+                  minLength: 1
+                siteIconUrl:
+                  type: string
+            example:
+              siteName: 新名称
+              siteIconUrl: "https://example.com/icon.png"
+      responses:
+        "200":
+          description: 更新成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [site]
+                properties:
+                  site:
+                    $ref: "#/components/schemas/SiteSettings"
+        "400":
+          description: 站点名称不能为空
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error: "站点名称不能为空"
+
+  /api/admin/register-links:
+    get:
+      operationId: listAdminRegisterLinks
+      tags: [Admin]
+      summary: 获取所有注册邀请链接
+      security:
+        - bearerAuth: []
+        - adminAuth: []
+      responses:
+        "200":
+          description: 邀请链接列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [invites]
+                properties:
+                  invites:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/InviteItem"
+    post:
+      operationId: createAdminRegisterLink
+      tags: [Admin]
+      summary: 创建注册邀请链接
+      security:
+        - bearerAuth: []
+        - adminAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note:
+                  type: string
+            example:
+              note: "测试邀请"
+      responses:
+        "200":
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [invite]
+                properties:
+                  invite:
+                    $ref: "#/components/schemas/InviteItem"
+
+  /api/admin/register-links/{inviteId}:
+    delete:
+      operationId: revokeAdminRegisterLink
+      tags: [Admin]
+      summary: 撤销注册邀请链接
+      security:
+        - bearerAuth: []
+        - adminAuth: []
+      parameters:
+        - name: inviteId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: 撤销成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OkResponse"
+              example:
+                ok: true
+        "404":
+          description: 邀请链接不存在
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error: "注册链接不存在"
+
+  /api/admin/users:
+    get:
+      operationId: listAdminUsers
+      tags: [Admin]
+      summary: 获取所有用户列表（管理员视图）
+      security:
+        - bearerAuth: []
+        - adminAuth: []
+      responses:
+        "200":
+          description: 用户列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [users]
+                properties:
+                  users:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/AdminUserItem"
+    post:
+      operationId: createAdminUser
+      tags: [Admin]
+      summary: 创建用户（管理员）
+      security:
+        - bearerAuth: []
+        - adminAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username:
+                  type: string
+                  minLength: 1
+                password:
+                  type: string
+                  minLength: 1
+                displayName:
+                  type: string
+                  description: 默认使用 username
+            example:
+              username: newuser
+              password: password123
+              displayName: 新用户
+      responses:
+        "200":
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user]
+                properties:
+                  user:
+                    type: object
+                    required: [id, username, displayName, isDisabled]
+                    properties:
+                      id:
+                        type: integer
+                        format: int64
+                      username:
+                        type: string
+                      displayName:
+                        type: string
+                      isDisabled:
+                        type: boolean
+        "400":
+          description: 参数错误
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                empty_fields:
+                  value:
+                    error: "用户名和密码不能为空"
+                username_exists:
+                  value:
+                    error: "用户名已存在"
+
+  /api/admin/users/{userId}:
+    patch:
+      operationId: updateAdminUser
+      tags: [Admin]
+      summary: 更新用户信息（禁用/启用、修改显示名）
+      security:
+        - bearerAuth: []
+        - adminAuth: []
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                isDisabled:
+                  type: boolean
+                displayName:
+                  type: string
+            example:
+              isDisabled: true
+      responses:
+        "200":
+          description: 更新成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OkResponse"
+              example:
+                ok: true
+
+    delete:
+      operationId: deleteAdminUser
+      tags: [Admin]
+      summary: 删除用户（软删除）
+      security:
+        - bearerAuth: []
+        - adminAuth: []
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: 删除成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OkResponse"
+              example:
+                ok: true
+
+  /api/admin/users/{userId}/reset-password:
+    post:
+      operationId: resetAdminUserPassword
+      tags: [Admin]
+      summary: 重置用户密码
+      security:
+        - bearerAuth: []
+        - adminAuth: []
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password:
+                  type: string
+                  minLength: 1
+            example:
+              password: newpassword
+      responses:
+        "200":
+          description: 重置成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OkResponse"
+              example:
+                ok: true
+        "400":
+          description: 密码不能为空
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error: "新密码不能为空"
+
+  /api/admin/channels:
+    get:
+      operationId: listAdminChannels
+      tags: [Admin]
+      summary: 获取所有频道列表（管理员视图）
+      security:
+        - bearerAuth: []
+        - adminAuth: []
+      responses:
+        "200":
+          description: 频道列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [channels]
+                properties:
+                  channels:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/AdminChannelItem"
+
+  /api/admin/channels/{channelId}:
+    delete:
+      operationId: deleteAdminChannel
+      tags: [Admin]
+      summary: 删除频道（管理员）
+      security:
+        - bearerAuth: []
+        - adminAuth: []
+      parameters:
+        - name: channelId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: 删除成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OkResponse"
+              example:
+                ok: true
+
+  /api/admin/dms:
+    get:
+      operationId: listAdminDms
+      tags: [Admin]
+      summary: 获取所有 DM 列表（管理员视图）
+      security:
+        - bearerAuth: []
+        - adminAuth: []
+      responses:
+        "200":
+          description: DM 列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [dms]
+                properties:
+                  dms:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/AdminDmItem"
+
+  /api/admin/messages/search:
+    get:
+      operationId: searchAdminMessages
+      tags: [Admin]
+      summary: 搜索消息
+      security:
+        - bearerAuth: []
+        - adminAuth: []
+      parameters:
+        - name: keyword
+          in: query
+          schema:
+            type: string
+        - name: channelId
+          in: query
+          schema:
+            type: integer
+            format: int64
+        - name: userId
+          in: query
+          schema:
+            type: integer
+            format: int64
+        - name: kind
+          in: query
+          schema:
+            type: string
+            enum: [public, private, dm]
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        "200":
+          description: 搜索结果
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [messages]
+                properties:
+                  messages:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/AdminMessageSearchItem"
+
+  /api/admin/rooms/{kind}/{roomId}/messages:
+    get:
+      operationId: getAdminRoomMessages
+      tags: [Admin]
+      summary: 管理员查看任意房间消息
+      security:
+        - bearerAuth: []
+        - adminAuth: []
+      parameters:
+        - name: kind
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [public, private, dm]
+        - name: roomId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+        - name: before
+          in: query
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: 房间消息
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [room, messages]
+                properties:
+                  room:
+                    type: object
+                    required: [id, name, description, avatar_key, kind, dm_key]
+                    properties:
+                      id:
+                        type: integer
+                        format: int64
+                      name:
+                        type: string
+                      description:
+                        type: string
+                      avatar_key:
+                        type: string
+                      kind:
+                        type: string
+                      dm_key:
+                        type: string
+                        nullable: true
+                  messages:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Message"
+        "404":
+          description: 会话不存在
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error: "会话不存在"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: "Authorization: Bearer <token>"
+    adminAuth:
+      type: http
+      scheme: bearer
+      description: "需要 Bearer Token 且用户具有管理员权限"
+
+  parameters:
+    ChannelId:
+      name: channelId
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+
+  schemas:
+    OkResponse:
+      type: object
+      required: [ok]
+      properties:
+        ok:
+          type: boolean
+          example: true
+
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+
+    SiteSettings:
+      type: object
+      required: [siteName, siteIconUrl]
+      properties:
+        siteName:
+          type: string
+          example: Edgechat
+        siteIconUrl:
+          type: string
+          example: ""
+
+    Session:
+      type: object
+      required: [token, userId, username, displayName, avatarUrl, isAdmin, sessionVersion]
+      properties:
+        token:
+          type: string
+        userId:
+          type: integer
+          format: int64
+        username:
+          type: string
+        displayName:
+          type: string
+        avatarUrl:
+          type: string
+          description: 头像 URL，格式为 /files/{key}，无头像时为空字符串
+        isAdmin:
+          type: boolean
+        sessionVersion:
+          type: integer
+
+    UserBrief:
+      type: object
+      required: [id, username, displayName, avatarUrl]
+      properties:
+        id:
+          type: integer
+          format: int64
+        username:
+          type: string
+        displayName:
+          type: string
+        avatarUrl:
+          type: string
+
+    ChannelItem:
+      type: object
+      required: [id, name, description, avatarKey, avatarUrl, kind, ownerDisplayName, isMember, myRole, canManage, memberCount, lastMessageAt]
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        description:
+          type: string
+        avatarKey:
+          type: string
+        avatarUrl:
+          type: string
+        kind:
+          type: string
+          enum: [public, private]
+        ownerDisplayName:
+          type: string
+        isMember:
+          type: boolean
+        myRole:
+          type: string
+          enum: ["", owner, member]
+        canManage:
+          type: boolean
+        memberCount:
+          type: integer
+        lastMessageAt:
+          type: string
+          format: date-time
+          nullable: true
+
+    DmItem:
+      type: object
+      required: [id, kind, name, lastMessageAt, otherUser]
+      properties:
+        id:
+          type: integer
+          format: int64
+        kind:
+          type: string
+          enum: [dm]
+        name:
+          type: string
+          description: dmKey，如 "1:2"
+        lastMessageAt:
+          type: string
+          format: date-time
+          nullable: true
+        otherUser:
+          $ref: "#/components/schemas/UserBrief"
+
+    RoomInfo:
+      type: object
+      required: [id, name, description, avatarKey, avatarUrl, kind, myRole, canManage]
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        description:
+          type: string
+        avatarKey:
+          type: string
+        avatarUrl:
+          type: string
+        kind:
+          type: string
+        myRole:
+          type: string
+        canManage:
+          type: boolean
+
+    ChannelMember:
+      type: object
+      required: [id, username, displayName, avatarUrl, role, joinedAt]
+      properties:
+        id:
+          type: integer
+          format: int64
+        username:
+          type: string
+        displayName:
+          type: string
+        avatarUrl:
+          type: string
+        role:
+          type: string
+          enum: [owner, member]
+        joinedAt:
+          type: string
+          format: date-time
+
+    Message:
+      type: object
+      required: [id, content, createdAt, sender]
+      properties:
+        id:
+          type: integer
+          format: int64
+        content:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        sender:
+          $ref: "#/components/schemas/UserBrief"
+        attachment:
+          $ref: "#/components/schemas/Attachment"
+          nullable: true
+
+    Attachment:
+      type: object
+      required: [key, name, type, size, url]
+      properties:
+        key:
+          type: string
+        name:
+          type: string
+        type:
+          type: string
+          description: MIME 类型
+        size:
+          type: integer
+          format: int64
+          description: 文件大小（字节）
+        url:
+          type: string
+          description: 下载 URL，格式为 /files/{key}
+
+    FileInfo:
+      type: object
+      required: [key, name, type, size, url]
+      properties:
+        key:
+          type: string
+          description: "格式: {userId}/{timestamp}-{uuid}{ext}"
+        name:
+          type: string
+          description: 原始文件名
+        type:
+          type: string
+          description: MIME 类型
+        size:
+          type: integer
+          format: int64
+          description: 文件大小（字节）
+        url:
+          type: string
+          description: "下载 URL，格式: /files/{URL-encoded key}"
+
+    AdminUserItem:
+      type: object
+      required: [id, username, displayName, avatarUrl, isDisabled, createdAt]
+      properties:
+        id:
+          type: integer
+          format: int64
+        username:
+          type: string
+        displayName:
+          type: string
+        avatarUrl:
+          type: string
+        isDisabled:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+
+    AdminChannelItem:
+      type: object
+      required: [id, name, description, kind, createdAt, ownerDisplayName, memberCount, messageCount]
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        description:
+          type: string
+        avatarKey:
+          type: string
+        avatarUrl:
+          type: string
+        kind:
+          type: string
+          enum: [public, private]
+        createdAt:
+          type: string
+          format: date-time
+        ownerDisplayName:
+          type: string
+        memberCount:
+          type: integer
+        messageCount:
+          type: integer
+
+    AdminDmItem:
+      type: object
+      required: [id, name, participants, createdAt, messageCount]
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+          description: dmKey
+        participants:
+          type: string
+          description: 参与者显示名称，用 " / " 分隔
+        createdAt:
+          type: string
+          format: date-time
+        messageCount:
+          type: integer
+
+    InviteItem:
+      type: object
+      required: [id, token, note, createdAt, consumedAt, deletedAt, creatorDisplayName, consumerDisplayName, isAvailable]
+      properties:
+        id:
+          type: integer
+          format: int64
+        token:
+          type: string
+        note:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        consumedAt:
+          type: string
+          format: date-time
+          nullable: true
+        deletedAt:
+          type: string
+          format: date-time
+          nullable: true
+        creatorDisplayName:
+          type: string
+        consumerDisplayName:
+          type: string
+        isAvailable:
+          type: boolean
+
+    AdminMessageSearchItem:
+      type: object
+      required: [id, content, attachmentName, createdAt, room, sender]
+      properties:
+        id:
+          type: integer
+          format: int64
+        content:
+          type: string
+        attachmentName:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        room:
+          type: object
+          required: [id, name, kind]
+          properties:
+            id:
+              type: integer
+              format: int64
+            name:
+              type: string
+            kind:
+              type: string
+        sender:
+          type: object
+          required: [id, username, displayName]
+          properties:
+            id:
+              type: integer
+              format: int64
+            username:
+              type: string
+            displayName:
+              type: string

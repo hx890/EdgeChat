@@ -1,0 +1,15 @@
+spring:
+  autoconfigure:
+    exclude: []
+  datasource:
+    url: jdbc:postgresql://localhost:5432/edgechat
+    username: edgechat
+    password: edgechat
+    driver-class-name: org.postgresql.Driver
+  sql:
+    init:
+      mode: never
+  data:
+    redis:
+      host: localhost
+      port: 6379

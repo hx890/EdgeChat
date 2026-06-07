@@ -1,0 +1,39 @@
+server:
+  port: 8080
+
+spring:
+  servlet:
+    multipart:
+      max-file-size: 20MB
+      max-request-size: 20MB
+  mvc:
+    view:
+      prefix: /WEB-INF/jsp/
+      suffix: .jsp
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration
+      - org.springframework.boot.autoconfigure.data.redis.RedisReactiveAutoConfiguration
+  datasource:
+    url: jdbc:sqlite:${edgechat.db-file}
+    driver-class-name: org.sqlite.JDBC
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:schema.sql
+
+edgechat:
+  db-file: "edgechat.db"
+  admin-usernames: "admin"
+  message-retention-days: 7
+  soft-delete-retention-days: 60
+  gc-batch-size: 500
+  gc-max-batches-per-run: 20
+  r2-delete-max-retry: 8
+  allowed-file-types: "image/,audio/"
+  max-file-size: 20971520
+  upload-dir: "./uploads"
+
+logging:
+  level:
+    com.edgechat: DEBUG
